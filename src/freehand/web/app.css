@@ -62,7 +62,7 @@ select { -webkit-appearance: none; appearance: none; cursor: pointer; background
          background-position: right 9px center; background-size: 12px 12px; background-image: var(--chevron); }
 select:focus-visible { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
 [hidden] { display: none !important; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100dvh; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
 button, select, textarea, input { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
@@ -580,8 +580,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 @keyframes drop-turn { to { --drop-turn: 360deg; } }
 @keyframes drop-in { from { opacity: 0; } }
 #composer.shell #input { font-family: var(--mono); font-size: 13px; }
-#input { display: block; width: 100%; resize: none; max-height: 40vh; background: none; border: 0; padding: 4px 0 14px;
-         font-size: 14.5px; line-height: 1.55; }
+#input { display: block; width: 100%; resize: none; min-height: calc(1lh + 18px); max-height: 40dvh; background: none;
+         border: 0; padding: 4px 0 14px; font-size: 14.5px; line-height: 1.55; }
 #input-wrap { position: relative; min-width: 0; }
 #next-question { position: absolute; top: 4px; left: 0; width: 100%; display: flex; align-items: baseline; gap: 12px;
   padding: 0; font: inherit; font-size: var(--user-font-size, 14.5px); line-height: 1.55; color: var(--faint);
@@ -864,7 +864,6 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
   #menu { display: inline-flex; }
   #head, #log, #dock { padding-left: 14px; padding-right: 14px; }
   .desktop.mac #head { padding-left: 84px; }          /* clear of the window's buttons */
-  #hint span:last-child { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
@@ -1824,4 +1823,12 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
   dialog.settings :is([data-section="models"], [data-section="advanced"]) .unit input {
     width: 0; flex: 1; min-width: 0;
   }
+}
+
+/* Mobile browsers zoom into fields under 16px on focus, pushing menus out of view. */
+@media (max-width: 760px), (pointer: coarse) {
+  input, textarea, select, [contenteditable="true"] { font-size: 16px !important; }
+  #composer #input, #composer #next-question { font-size: max(16px, var(--user-font-size, 16px)) !important; }
+  #dock { padding-bottom: max(4px, calc(env(safe-area-inset-bottom) * .42)); }
+  #hint { display: none; }
 }

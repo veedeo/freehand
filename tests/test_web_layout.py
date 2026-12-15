@@ -435,3 +435,58 @@ def test_sidebar_resize_handle_hover_shows_only_a_thin_line(client, chrome_page)
                              "getComputedStyle(h, '::after').width]})()")
     assert style == ["rgba(0, 0, 0, 0)", "1px"]
     assert not chrome_page.exceptions
+
+
+def test_mobile_viewport_locks_zoom_uses_16px_fields_and_docks_composer_flush(client, chrome_page):
+    sid = wb.create(client)
+    start(chrome_page, client, sid)
+    chrome_page.set_viewport(1440, 900)
+    chrome_page.eval("log.replaceChildren(el('div', 'you', 'Hello'))")
+    viewport = chrome_page.eval("document.querySelector('meta[name=viewport]').content")
+    tokens = ("width=device-width", "initial-scale=1", "maximum-scale=1", "viewport-fit=cover")
+    assert all(t in viewport for t in tokens)
+    assert chrome_page.eval("[getComputedStyle($('input')).fontSize, $('hint').checkVisibility(), "
+                            "innerHeight - $('composer').getBoundingClientRect().bottom >= 40]") == ["14px", True, True]
+
+    for width, height in [(402, 874), (390, 844), (320, 620)]:
+        chrome_page.set_viewport(width, height)
+        assert_three_header_icons(chrome_page)
+        assert chrome_page.eval("[$('app').getBoundingClientRect().height === innerHeight,"
+                                " !$('hint').checkVisibility(),"
+                                " innerHeight - $('composer').getBoundingClientRect().bottom,"
+                                " document.documentElement.scrollWidth <= innerWidth, $('menu').checkVisibility(),"
+                                " getComputedStyle($('input')).fontSize, getComputedStyle($('next-question')).fontSize,"
+                                " $('input').scrollHeight <= $('input').clientHeight]") == [
+            True, True, 4, True, True, "16px", "16px", True]
+
+    chrome_page.set_viewport(390, 844)
+    chrome_page.eval("setInput('!pwd'); grow(); $('title').contentEditable = 'true'")
+    fields = "['input', 'title', 'find', 'findtext'].map(id => getComputedStyle($(id)).fontSize)"
+    assert chrome_page.eval(fields) == ["16px", "16px", "16px", "16px"]
+    chrome_page.eval("$('title').removeAttribute('contenteditable'); setInput(''); grow(); "
+                     "document.documentElement.style.setProperty('--user-font-size', '18px')")
+    assert chrome_page.eval("[getComputedStyle($('input')).fontSize, getComputedStyle($('next-question')).fontSize, "
+                            "$('input').scrollHeight <= $('input').clientHeight]") == ["18px", "18px", True]
+    chrome_page.eval("document.documentElement.style.setProperty('--user-font-size', '12px')")
+    assert chrome_page.eval("getComputedStyle($('input')).fontSize") == "16px"
+
+    click_control(chrome_page, "#model")
+    chrome_page.wait_for("Boolean(document.querySelector('.pop.models input'))")
+    assert chrome_page.eval("getComputedStyle(document.querySelector('.pop.models input')).fontSize") == "16px"
+    click_control(chrome_page, "#model")
+    chrome_page.eval("void openSettings('models')")
+    chrome_page.wait_for("Boolean(document.querySelector('.settings-select'))")
+    assert chrome_page.eval("[...dialog.querySelectorAll('input, select, textarea')]"
+                            ".every(n => parseFloat(getComputedStyle(n).fontSize) >= 16)")
+    chrome_page.eval("document.querySelector('.settings-close').click()")
+    chrome_page.wait_for("!dialog.open")
+
+    try:
+        chrome_page.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
+        chrome_page.set_viewport(844, 390)
+        chrome_page.wait_for("matchMedia('(pointer: coarse)').matches")
+        assert chrome_page.eval("[!$('hint').checkVisibility(), getComputedStyle($('input')).fontSize, "
+                                "innerHeight - $('composer').getBoundingClientRect().bottom]") == [True, "16px", 4]
+    finally:
+        chrome_page.call("Emulation.setTouchEmulationEnabled", {"enabled": False})
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0 and not chrome_page.exceptions
