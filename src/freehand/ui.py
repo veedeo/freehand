@@ -3118,6 +3118,13 @@ def models_reply(cfg: dict[str, Any]) -> dict[str, Any]:
             "efforts": {name: session.model_efforts(cfg, name) for name in models if isinstance(name, str)}}
 
 
+def peek_models(cfg: dict[str, Any]) -> list[str] | None:
+    """The cached model list for *cfg* if already fetched in this process, without blocking on the network."""
+    with _models_lock:
+        hit = _models_seen.get(models_key(cfg))
+    return list(hit[1]) if hit is not None else None
+
+
 def models_now(cfg: dict[str, Any]) -> list[str]:
     """The list at once when it was fetched before (fetched again in the background when old), else fetched now."""
     hit = _models_seen.get(models_key(cfg))

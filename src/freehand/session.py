@@ -179,6 +179,12 @@ def read_settings() -> dict[str, Any]:
         validate(data.get("compaction"))
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
+    if "dictation" in data:
+        from freehand import dictation
+        try:
+            dictation.validate(data.get("dictation"))
+        except ValueError as exc:
+            raise SettingsError(f"{path}: {exc}") from None
     return data
 
 
