@@ -35,8 +35,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      workbench)
+from freehand import (__version__, attachments, connections, dictation, export, mcp, modelicons, session, ui,
+                      usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
@@ -472,6 +472,8 @@ class Hub:
                 # not set, the page shows thoughts as text (the terminal, short of room, shows their titles); the
                 # work of a turn is folded into one line either way
                 "show_thinking": settings.get("show_thinking") or "full",
+                "dictation_enabled": dictation.enabled(settings),
+                "dictation_ready": dictation.ready(settings),
                 "ready": self.ready(settings), "git": bool(cwd and session.git_root(cwd) is not None)}
 
     def ready(self, settings: dict[str, Any]) -> bool:
@@ -543,6 +545,7 @@ class Hub:
                 "connection_name": (s.get("connections", {}).get(s.get("active_connection")) or {}).get("name"),
                 "connection_credential": connections.credential(s),
                 "values": {k: s.get(k) for k in SETTINGS},
+                "dictation": dictation.options(fresh=False, settings=s),
                 "mcp": [{"name": n, "target": mcp.describe(spec), "kind": "url" if spec.get("url") else "command"}
                         for n, spec in mcp.servers(s).items()],
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
@@ -946,6 +949,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"commands": hub.commands(hub.location(query), hub.controller(sid) if sid else None)})
         elif parts == ["api", "settings"]:
             self.json(hub.settings(hub.location(query)))
+        elif parts == ["api", "dictation"]:
+            self.json(dictation.options(fresh=True))
         elif parts == ["api", "search"]:
             q = str(query.get("q") or "")[:200]
             self.json({"hits": hub.search(q), "projects": hub.found_projects(q, hub.location(query))})
@@ -1142,11 +1147,21 @@ class Handler(BaseHTTPRequestHandler):
             return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
+        if parts == ["api", "transcribe"]:
+            try:
+                return dictation.transcribe_base64(data.get("audio"))
+            except dictation.DictationError as exc:
+                raise ApiError(exc.status, str(exc), code=exc.code) from None
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
-            if (key not in SETTINGS or value not in SETTINGS[key]
-                    or (key in ("progress_updates", "next_question")
-                        and value is not None and type(value) is not bool)):
+            if key == "dictation":
+                try:
+                    value = dictation.validate(value)
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from None
+            elif (key not in SETTINGS or value not in SETTINGS[key]
+                  or (key in ("progress_updates", "next_question")
+                      and value is not None and type(value) is not bool)):
                 raise ApiError(400, f"{key} cannot be set to that here.")
             if value is None:
                 kept = session.read_settings()

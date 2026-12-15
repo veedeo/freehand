@@ -137,3 +137,46 @@ def test_bundle_lookup_returns_independent_values_and_missing_snapshot_is_option
             raise FileNotFoundError("snapshot unavailable")
         patch.setattr(Path, "read_text", missing)
         assert modelmetadata.bundled.__wrapped__() == {}
+
+
+def test_audio_capabilities_classify_by_structured_fields_and_stay_per_service():
+    catalog = {
+        "google": {
+            "api": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "models": {
+                "gemini-3.5-transcribe": {
+                    "type": "transcription", "modalities": {"input": ["audio"], "output": ["text"]},
+                    "release_date": "2026-08-26",
+                },
+                "gemini-3.8-flash": {
+                    "modalities": {"input": ["text", "image", "audio"], "output": ["text"]},
+                    "cost": {"input": 0.75}, "release_date": "2026-09-02",
+                },
+                "gemini-3.8-live": {
+                    "type": "realtime", "modalities": {"input": ["audio", "text"], "output": ["audio", "text"]},
+                },
+                "gemini-embedding-2": {
+                    "type": "embedding", "modalities": {"input": ["audio", "text"], "output": ["text"]},
+                },
+            },
+        },
+        "reseller": {
+            "api": "https://reseller.example/v1",
+            "models": {
+                "gemini-3.8-flash": {"modalities": {"input": ["text"], "output": ["text"]}},
+                "wan-video": {"type": "video", "modalities": {"input": ["audio", "text"], "output": ["video"]}},
+                "voice-tts": {"type": "speech", "modalities": {"input": ["text"], "output": ["audio"]}},
+            },
+        },
+    }
+    audio = modelmetadata.build_audio(catalog)
+    assert set(audio["services"]["generativelanguage.googleapis.com"]) == {"gemini-3.5-transcribe", "gemini-3.8-flash"}
+    assert "reseller.example" not in audio["services"]
+    assert "wan-video" not in audio["models"] and "voice-tts" not in audio["models"]
+    assert "gemini-3.8-live" not in audio["models"] and "gemini-embedding-2" not in audio["models"]
+    gem_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+    stt_spec = modelmetadata.audio_for([audio], gem_url, "models/gemini-3.5-transcribe")
+    chat_spec = modelmetadata.audio_for([audio], gem_url, "models/gemini-3.8-flash")
+    assert stt_spec and stt_spec.startswith("stt:")
+    assert chat_spec and chat_spec.startswith("chat:")
+    assert modelmetadata.audio_rank(stt_spec) < modelmetadata.audio_rank(chat_spec)

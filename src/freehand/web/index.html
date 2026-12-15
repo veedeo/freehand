@@ -103,6 +103,15 @@
       <div id="notice" hidden></div>
       <div id="popup" class="menu" role="listbox" aria-label="Suggestions" hidden></div>
       <form id="composer" autocomplete="off">
+        <div id="voice-bar" role="region" aria-label="Voice recording" hidden>
+          <button id="voice-cancel" class="icon" type="button"
+                  title="Cancel voice recording (Esc)" aria-label="Cancel voice recording"></button>
+          <canvas id="voice-wave" aria-hidden="true"></canvas>
+          <button id="voice-stop" class="round stop" type="button"
+                  title="Stop and edit text" aria-label="Stop voice recording"></button>
+          <button id="voice-send" class="round" type="button"
+                  title="Transcribe and send" aria-label="Send voice message"></button>
+        </div>
         <div id="thumbs" hidden></div>
         <div id="input-wrap">
         <textarea id="input" rows="1" placeholder="Ask anything, or describe a task" aria-label="Message to the model"
@@ -116,6 +125,8 @@
                   aria-label="Attach images or files"></button>
           <span class="grow"></span>
           <button id="model" class="chip" type="button" title="Model and reasoning effort" hidden></button>
+          <button id="dictate" class="icon" type="button" title="Voice dictation"
+                  aria-label="Start voice dictation"></button>
           <button id="send" class="round" type="submit" title="Send (Enter)"></button>
         </div>
       </form>
@@ -140,6 +151,7 @@
 <script src="/state.js"></script>
 <script src="/app.js"></script>
 <script src="/suggestions.js"></script>
+<script src="/dictation.js"></script>
 <script src="/i18n.js"></script>
 <script src="/workbench.js"></script>
 <script src="/terminal.js"></script>

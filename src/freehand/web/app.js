@@ -48,6 +48,8 @@ const ICONS = {
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
+  mic: "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6",
+  spinner: "M12 4.5a7.5 7.5 0 1 1-5.3 2.2",
 };
 const icon = (name) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -2909,6 +2911,7 @@ async function loadOverview(cwd, current = () => true) {
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
   view.overview = data;
+  window.freehandDictation?.sync();
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
     delete view.next.models_scope;
@@ -3841,15 +3844,16 @@ function backlogStep(older) {
   return true;
 }
 // What the page puts in the input, through the editing commands, so Cmd+Z takes it back.
-function setInput(text, caret = text.length) {
+function setInput(text, caret = null, start = 0, end = input.value.length) {
   window.freehandSuggestions?.editing();
   view.settingInput = true;
   input.focus();
-  input.setSelectionRange(0, input.value.length);
+  input.setSelectionRange(start, end);
   const done = text ? document.execCommand("insertText", false, text) : document.execCommand("delete");
-  if (!done) input.value = text;
+  if (!done) input.value = input.value.slice(0, start) + text + input.value.slice(end);
   view.settingInput = false;
-  input.setSelectionRange(caret, caret);
+  const pos = caret === null ? start + text.length : caret;
+  input.setSelectionRange(pos, pos);
 }
 
 function grow() {
@@ -5676,6 +5680,7 @@ async function openSettings(tab = null, adding = null) {
   const communicationScopes = {progress_updates: progressSession ? "current" : "defaults",
     next_question: progressSession ? "current" : "defaults"};
   const mcpDraft = { name: "", target: "", pairs: "" };
+  const dictationDraft = {};
   await openDialog((box, done) => {
     const alive = () => dialog.open && dialogResolve === done;
     const close = el("button", "icon settings-close");
@@ -5839,6 +5844,10 @@ async function openSettings(tab = null, adding = null) {
         editors.setAttribute("aria-label", "Open files in");
         editors.addEventListener("change", () => keep("freehand.editor", editors.value));
         pane.append(card("Open files in", "The editor that Open in editor uses", editors));
+
+        window.freehandDictation?.renderSettings(pane, data, dictationDraft, {
+          alive, draw, set, openModels: () => { tab = "account"; draw(); },
+        });
         pane.append(el("h3", "", "Notifications"));
         const blocked = "Notifications are blocked for this page: allow them in the browser's settings for this "
           + "site, then turn this on again.";
