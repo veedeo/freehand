@@ -139,7 +139,7 @@ def test_native_sources_and_unrelated_blocks_are_unchanged(tmp_path, monkeypatch
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("readable", [False, True])
 @pytest.mark.parametrize("edited", [False, True], ids=["resumed", "edited"])
-def test_strict_gateway_accepts_path_images_without_rewriting_transcript(
+def test_strict_gateway_accepts_snapshots_without_embedding_bytes_in_history(
         tmp_path, monkeypatch, nested, readable, edited):
     path = tmp_path / "image.png"
     if readable:
@@ -178,7 +178,14 @@ def test_strict_gateway_accepts_path_images_without_rewriting_transcript(
     else:
         assert not any(b["type"] == "image" for b in sent)
         assert any("does not exist" in b.get("text", "") for b in sent)
-    assert {"type": "image", "path": str(path)} in list(blocks(transcript(h)))
+    saved = list(blocks(transcript(h)))
+    if readable:
+        stored = next(b for b in saved if b["type"] == "image")
+        digest = stored["source"]["url"].removeprefix("freehand-image:")
+        assert (h / "image-blobs" / digest).read_bytes() == PNG
+    else:
+        assert any("does not exist" in b.get("text", "") for b in saved)
+    assert not any(b.get("type") == "image" and "path" in b for b in saved)
 
 
 @pytest.mark.parametrize("status", [400, 422])

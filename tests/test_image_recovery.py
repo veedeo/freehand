@@ -40,7 +40,8 @@ def images(items):
 @pytest.mark.parametrize("edited", [True, False], ids=["edited-transcript", "resumed-transcript"])
 def test_streamed_image_rejection_allows_the_agent_to_fix_the_input(tmp_path, event, edited):
     requests = []
-    bad_url = "file:///tmp/diagnostic-image.png"
+    # Local paths now resolve before sending. Exercise a genuine on-wire image rejection here.
+    bad_url = "https://example.invalid/diagnostic-image.png"
     good_url = "data:image/png;base64,iVBORw0KGgo="
 
     class Handler(BaseHTTPRequestHandler):

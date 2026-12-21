@@ -597,3 +597,118 @@ def test_idle_adapter_releases_native_runtime_memory(monkeypatch):
         assert bridge.process is None
     finally:
         bridge.close()
+
+
+@pytest.mark.parametrize("configured, expected", [(1048576, 200000), (None, 200000), (80000, 80000), ("80000", 80000)])
+def test_active_window_reaches_the_model_and_survives_resume(tmp_path, monkeypatch, configured, expected):
+    seen = []
+
+    class Bridge:
+        def request(self, operation, data, **kwargs):
+            seen.append(copy.deepcopy(data["items"]))
+            turn = copilot_bridge.Turn(lambda msg: None)
+            if len(seen) == 1:
+                turn.event({"type": "session.usage_info", "data": {"tokenLimit": 200000, "currentTokens": 171329}})
+            turn.event({"type": "assistant.turn_start"})
+            turn.event({"type": "session.usage_info", "agentId": "other", "data": {"tokenLimit": 256}})
+            turn.event({"type": "session.usage_info", "data": {"tokenLimit": True}})
+            turn.event({"type": "assistant.usage", "data": {"inputTokens": 171329, "outputTokens": 3}})
+            turn.event({"type": "assistant.message", "data": {"content": "ok"}})
+            return turn.result(data["model"])
+
+    monkeypatch.setattr(copilot, "Bridge", Bridge)
+    h = make_session(tmp_path, providers.Copilot.api_base, provider="copilot", model="test", context_window=configured)
+    initial = (h / "config.json").read_bytes()
+    first = Agent(h)
+    first.start()
+    assert first.submit("first")[0] == "replied"
+    second = Agent(h)
+    assert second.start() and second.cfg["context_window"] == expected
+    assert second.submit("next")[0] == "replied"
+    assert any(f"context 171,329 / {expected:,} tokens" in item.get("content", "") for item in seen[1])
+    assert second.cfg["context_window"] == expected
+    assert (h / "config.json").read_bytes() == initial
+    (h / "config.json").write_text(json.dumps({**json.loads(initial), "model": "another", "context_window": 500000}))
+    third = Agent(h)
+    assert third.start() and third.cfg["context_window"] == 500000
+
+
+def test_copilot_can_report_a_larger_window_on_a_later_turn(tmp_path, monkeypatch):
+    limits = iter([128000, 272000])
+
+    class Bridge:
+        def request(self, operation, data, **kwargs):
+            return {"output": {"role": "assistant", "content": "ok"}, "usage": {"input_tokens": 30},
+                    "status": "completed", "_provider_context_window": next(limits)}
+
+    monkeypatch.setattr(copilot, "Bridge", Bridge)
+    h = make_session(tmp_path, providers.Copilot.api_base, provider="copilot", model="test", context_window=1048576)
+    agent = Agent(h)
+    agent.start()
+    for limit in (128000, 272000):
+        assert agent.submit("test")[0] == "replied"
+        assert agent.cfg["context_window"] == limit
+
+
+def test_window_tracks_imported_history_instead_of_disposable_summary(tmp_path, monkeypatch):
+    class Bridge:
+        def request(self, operation, data, **kwargs):
+            return {"output": {"role": "assistant", "content": "ok"}, "usage": {"input_tokens": 6230},
+                    "status": "completed", "_provider_context_window": 200000, "_provider_context_tokens": 198000}
+
+    monkeypatch.setattr(copilot, "Bridge", Bridge)
+    h = make_session(tmp_path, providers.Copilot.api_base, provider="copilot", model="test", context_window=1048576)
+    agent = Agent(h)
+    assert agent.run() == 0
+    assert "context 198,000 / 200,000 tokens" in agent.status_line()
+    assert agent.meta["input_tokens"] == 6230
+
+
+def test_auto_uses_the_active_window_instead_of_an_unrelated_catalog_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "context_window", lambda slug: 32000)
+    d = session.create(tmp_path, interactive=True, overrides={"provider": "copilot", "model": "auto"})
+    agent = Agent(d)
+    agent.start()
+    agent.meta["copilot_window"] = {"model": "auto", "limit": 200000}
+    agent.provider.apply_window(agent)
+    assert agent.cfg["context_window"] == 200000
+
+
+def test_auto_keeps_explicit_limit_and_other_providers_keep_the_catalog(monkeypatch):
+    monkeypatch.setattr(session, "context_window", lambda slug: 32000)
+    cfg = {"provider": providers.COPILOT, "model_defaults": {"context_window": 4096}}
+    assert session.model_changes(cfg, "auto")["context_window"] == 4096
+    assert session.model_changes({"provider": providers.CHAT}, "auto")["context_window"] == 32000
+    assert session.model_changes({"provider": providers.COPILOT}, "auto")["context_window"] is None
+
+
+@pytest.mark.parametrize("value", [None, 0, -1, True, "200000"])
+def test_unusable_sdk_window_is_not_a_measurement(value):
+    turn = copilot_bridge.Turn(lambda msg: None)
+    turn.event({"type": "session.usage_info", "data": {"tokenLimit": value}})
+    turn.event({"type": "assistant.turn_start"})
+    turn.event({"type": "assistant.usage", "data": {"contentFilterTriggered": True}})
+    assert "_provider_context_window" not in turn.result("test")
+
+
+def test_copilot_status_includes_new_tool_output_without_billing_it(tmp_path, monkeypatch):
+    seen = []
+
+    class Bridge:
+        def request(self, operation, data, **kwargs):
+            seen.append(copy.deepcopy(data["items"]))
+            output = {"role": "assistant", "content": "ok"}
+            if len(seen) == 1:
+                output = {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "one", "type": "function", "function": {"name": "bash",
+                     "arguments": json.dumps({"command": "printf '%04000d' 1"})}}]}
+            return {"output": output, "usage": {"input_tokens": 30}, "status": "completed",
+                    "_provider_context_window": 200000, "_provider_context_tokens": 150000}
+
+    monkeypatch.setattr(copilot, "Bridge", Bridge)
+    h = make_session(tmp_path, providers.Copilot.api_base, provider="copilot", model="test")
+    agent = Agent(h)
+    assert agent.run() == 0
+    status = seen[1][-1]["content"]
+    assert "context 151," in status and "/ 200,000 tokens" in status
+    assert agent.meta["input_tokens"] == 60

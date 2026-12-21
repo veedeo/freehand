@@ -402,6 +402,26 @@ def test_a_first_start_can_pick_a_service_like_deepseek_and_the_session_uses_it(
     drv.quit()
 
 
+def test_a_first_start_can_pick_aimlapi_and_the_session_uses_it(tmp_path, isolated_home, monkeypatch):
+    monkeypatch.delenv("AIMLAPI_API_KEY", raising=False)
+    work = tmp_path / "work"
+    work.mkdir()
+    drv = Session(session.create(work, interactive=True), work)
+    drv.asked("Set up Freehand")
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.asked("Which service?")
+    drv.send("ai/ml api\r")
+    drv.asked("AI/ML API API key")
+    drv.send("aimlapi-key-never-shown\r")
+    drv.back()
+    assert providers.api_key("AIMLAPI_API_KEY") == "aimlapi-key-never-shown"
+    cfg = drv.app.agent.cfg
+    assert cfg["provider"] == "openai-chat" and cfg["api_base"] == "https://api.aimlapi.com/v1"
+    assert cfg["model"] == session.SERVICES["aimlapi"]["model"] and session.credentials_problem(cfg) is None
+    assert "This session now uses" in drv.out and "aimlapi-key-never-shown" not in drv.out
+    drv.quit()
+
+
 def test_a_first_start_can_pick_amazon_bedrock_and_name_its_region(tmp_path, isolated_home, monkeypatch):
     for name in ("AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_DEFAULT_REGION"):
         monkeypatch.delenv(name, raising=False)

@@ -57,6 +57,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import progress as _progress
     from . import shellenv as _shellenv
     from . import calltrace as _trace
+    from . import imagefiles as _images
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
@@ -65,6 +66,7 @@ except ImportError:                    # run as a script (container mode): its o
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
+    import imagefiles as _images  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -934,7 +936,7 @@ class Agent:
         reasoning is left out (it only verifies for the model that wrote it), and the model is told."""
         self.load_transcript_if_edited(when="between turns")
         old = self.provider.name
-        items = _providers.convert(self.items, old, provider)
+        items = _providers.convert(_images.capture(self), old, provider)
         if items is None:
             raise ValueError(f"a session cannot move from {old} to {provider}; start a new one with /new")
         before, previous = len(self.items), self.cfg.get("model")
@@ -1000,6 +1002,8 @@ class Agent:
                 + "; nothing from that response was kept or run")
 
     def save_transcript(self, good: bool = True) -> None:
+        if hasattr(self, "provider"):
+            self.items = _images.capture(self)
         self.meta["transcript_edit_pending"] = self.edited_pending
         raw = write_json(self.h / "transcript.json", {"items": self.items})
         self.saved_bytes = len(raw)
@@ -1387,7 +1391,8 @@ class Agent:
         m["output_tokens"] += out
         m["reasoning_tokens"] += reasoning
         m["cost_usd"] = round(m["cost_usd"] + cost, 6)
-        m["last_context_tokens"] = inp
+        context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
+        m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
@@ -1603,7 +1608,10 @@ class Agent:
         m = self.meta
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
         window = f" / {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-        return (f"[harness] turn {m['turn']} | context {m['last_context_tokens']:,}{window} tokens | total in {m['input_tokens']:,} "
+        used = m["last_context_tokens"]
+        if self.cfg.get("provider") == _providers.COPILOT and self.context_est is not None:
+            used = self.context_est
+        return (f"[harness] turn {m['turn']} | context {used:,}{window} tokens | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
                 f"{(now() - m['t0']) / 60:.1f} min elapsed")
 
@@ -1626,6 +1634,8 @@ class Agent:
         if hasattr(previous, "close"):
             previous.close()
         self.provider = _providers.get(self.cfg.get("provider"))
+        if self.provider.name == _providers.COPILOT:
+            self.provider.apply_window(self)
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
         if resumed:
@@ -1719,6 +1729,11 @@ class Agent:
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
             self._check_cancel()
             self.load_transcript_if_edited()
+            # Older histories and offline edits may still refer to local files. Freeze them before the first send.
+            frozen = _images.capture(self)
+            if frozen is not self.items:
+                self.items = frozen
+                self.save_transcript()
             self.flush_notes()
             for text, images in self.take_pending():
                 self.items.append(self.provider.user([{"type": "input_text", "text": text}, *images]))
@@ -1833,6 +1848,7 @@ class Agent:
             empty_replies = 0
             if progress is not None:
                 progress.observe(reply)
+            response_start = len(self.items)
             self.items.extend(new_items)
             if resp.get("status") == "incomplete":
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
@@ -1867,6 +1883,9 @@ class Agent:
                         self.journal("tool_error", tool=name, error=result[:3000])
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
                 self.observe("tool_end", name=name, args=args, result=result)
+            # The next disposable session imports the new tool output too. Keep this estimate out of billing.
+            if calls and self.cfg.get("provider") == _providers.COPILOT:
+                self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):

@@ -70,6 +70,8 @@ class Turn:
         self.done = asyncio.Event()
         self.messages: list[dict] = []
         self.usage: dict | None = None
+        self.window: int | None = None
+        self.context: int | None = None
         self.error: CopilotError | None = None
         self.finish = ""
         self.refusal = False
@@ -82,6 +84,11 @@ class Turn:
         kind, data = event.get("type"), event.get("data") or {}
         if event.get("agentId") or data.get("agentId"):
             return
+        if kind == "session.usage_info":
+            # This event can precede turn_start. Ignore invalid samples, not a previously valid limit.
+            limit = data.get("tokenLimit")
+            if type(limit) is int and limit > 0:
+                self.window = min(self.window, limit) if self.window else limit
         if kind == "assistant.turn_start":
             self.active = True
         if kind == "session.managed_settings_resolved":
@@ -129,9 +136,14 @@ class Turn:
     def result(self, model: str) -> dict:
         if self.error:
             raise self.error
+        extra = {}
+        if self.window is not None:
+            extra["_provider_context_window"] = self.window
+        if self.context is not None:
+            extra["_provider_context_tokens"] = self.context
         if self.refusal:
             return {"output": {}, "usage": self.usage or {}, "status": "completed", "model": model,
-                    "refusal": {"type": "content_filter"}}
+                    "refusal": {"type": "content_filter"}, **extra}
         if not self.messages:
             raise CopilotError("Copilot ended the request without an assistant response.")
         calls, seen = [], set()
@@ -151,7 +163,7 @@ class Turn:
         return {"output": output, "usage": self.usage or {}, "model": model,
                 "status": "incomplete" if self.finish in ("length", "max_tokens") else "completed",
                 "incomplete_details": {"reason": "max_output_tokens"} if self.finish in ("length", "max_tokens")
-                else None}
+                else None, **extra}
 
 
 def options() -> dict:
@@ -185,6 +197,14 @@ async def call(client: Any, sdk: Any, request: dict, emit: Callable[[dict], Any]
         check_policy(await session.rpc.managed_settings.get())
         imported = sdk.SessionHistoryImportConversationRequest.from_dict({"events": history(request["items"])})
         await session.rpc.history.import_conversation(imported)
+        # Only the imported history reflects what Freehand will send again. Usage after SDK compaction
+        # describes a shorter, disposable conversation. This experimental RPC may not be available.
+        with contextlib.suppress(Exception):
+            info = (await session.rpc.metadata.get_context_attribution(timeout=1)).context_attribution
+            if info and type(info.prompt_token_limit) is int and info.prompt_token_limit > 0:
+                turn.window = info.prompt_token_limit
+                if type(info.total_tokens) is int and info.total_tokens > 0:
+                    turn.context = info.total_tokens
         await session.rpc.send_messages(sdk.SendMessagesRequest(messages=[], max_tool_turns=1))
         await turn.done.wait()
         check_policy(await session.rpc.managed_settings.get())

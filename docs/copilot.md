@@ -78,7 +78,7 @@ Freehand remains responsible for bash execution, the transcript, and advancing t
 3. It requests one model turn. Tools are declaration-only: there are no SDK tool handlers or permission approvals.
 4. It returns the response and tool calls to Freehand, then aborts and deletes the temporary SDK session.
 
-SDK built-in tool discovery, repository hooks/instructions, memory, skills, automatic compaction, and autonomous
+SDK built-in tool discovery, repository hooks/instructions, memory, skills, infinite sessions, and autonomous
 continuations are disabled. Managed-policy fetching remains enabled. This first version refuses connections with
 organization/device-managed settings or unresolved policy rather than bypassing required approvals or sandboxing.
 Streaming text, reasoning summaries,
@@ -92,6 +92,17 @@ Custom `api_base`, gateways, alternative `auth` modes, `request_extra`, and `max
 BYOK/proxy environment overrides are removed from the adapter process rather than silently changing the connection.
 If you need a provider's raw API controls, use Freehand's existing direct providers instead.
 
+## Context limits
+
+The model catalog may advertise a larger window than the active Copilot tier. Freehand uses the SDK's reported
+prompt limit, respecting smaller configured windows. It remembers the last measurement for the same model on
+resume and updates it when the SDK reports a new one. It does not change subscription tiers or saved settings.
+
+When available, the context count comes from the history imported into the SDK, before the runtime can summarize
+it. The model's status line also estimates newly returned tool output. These measurements do not count as billed
+usage. Disabling infinite sessions does not guarantee a single inference request: the Copilot runtime can still
+summarize long histories internally, and the same history can be summarized again on a later turn.
+
 ## Verification
 
 The normal tests are offline and do not call Copilot:
@@ -101,9 +112,10 @@ uv run pytest -q tests/test_copilot.py tests/test_web_copilot.py
 ```
 
 An additional test runs the real pinned SDK and native runtime against a local fake Chat Completions server. It
-checks that the prompt and tools are unchanged, imported tool results reach the next request, and there is exactly
-one request per Freehand turn. It uses an isolated home, removes service credentials, and disables GitHub inference.
-Download the runtime **before** the test; set the variable to its version-specific bundle directory:
+checks that the prompt and tools are unchanged, imported tool results reach the next request, and this short
+history takes one request per Freehand turn. It uses an isolated home, removes service credentials, and disables
+GitHub inference. Download the runtime **before** the test; set the variable to its version-specific bundle
+directory:
 
 ```bash
 FREEHAND_TEST_COPILOT_RUNTIME=/path/to/copilot-sdk/cli/1.0.119 \

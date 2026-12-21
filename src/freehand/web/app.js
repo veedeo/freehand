@@ -1241,15 +1241,14 @@ function sentFileList(files, remove) {
   }
   return list;
 }
+// The server supplies this text for the model when only images were sent.
+const IMAGE_ONLY_TEXT = "(see the image)";
 function userNode(ev) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
   const message = splitMessageFiles(ev.text);
-  if (message.files.length) {
-    node.classList.add("has-files");
-    node.append(sentFileList(message.files));
-  }
-  if (message.text) node.append(el("span", "text", message.text));
+  const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
+  if (message.files.length || hasImages) node.classList.add("has-attachments");
   if (ev.pics && ev.pics.length) {
     const pics = el("div", "pics");
     for (const url of ev.pics) { const img = el("img"); img.src = url; img.alt = "attached image"; pics.append(img); }
@@ -1268,6 +1267,10 @@ function userNode(ev) {
     node.append(pics);
   } else if (ev.images) {
     node.append(el("span", "tag", cap(plural(ev.images, "image")) + " attached"));
+  }
+  if (message.files.length) node.append(sentFileList(message.files));
+  if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
+    node.append(el("span", "text", message.text));
   }
   // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
@@ -4339,7 +4342,7 @@ async function send(mode = "steer") {
       // New services publish the authoritative queue over SSE, including to other tabs. Never add a
       // receipt from a late HTTP acknowledgement: the model may already have consumed that message.
       if (!Array.isArray(view.state?.queued_messages)) {
-        const entry = { text: body.text || "(see the image)", mode, images };
+        const entry = { text: body.text || IMAGE_ONLY_TEXT, mode, images };
         view.waiting.push(waitingNode(entry));
         syncOutbox();
       }

@@ -62,7 +62,7 @@ select { -webkit-appearance: none; appearance: none; cursor: pointer; background
          background-position: right 9px center; background-size: 12px 12px; background-image: var(--chevron); }
 select:focus-visible { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
 [hidden] { display: none !important; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100dvh; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
 button, select, textarea, input { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
@@ -337,7 +337,7 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you:first-child { margin-top: 10px; }
 .you.queued { border-style: dashed; }
 .you .tag { display: block; font-size: 12px; color: var(--faint); }
-.you .pics, .note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .you .pics img, .note.queued .pics img { height: 84px; max-width: min(240px, 100%); object-fit: cover;
                  object-position: top left;
                  border-radius: 8px; border: 1px solid var(--hair); }
@@ -347,12 +347,12 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you .acts .act { display: inline-flex; padding: 4px; border-radius: 6px; color: var(--faint); }
 .you .acts .act:hover { background: var(--hover); color: var(--ink); }
 .you .acts .i { width: 15px; height: 15px; }
-.you.has-files { display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+.you.has-attachments { display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   width: 100%; padding: 0; border: 0; background: none; white-space: normal; }
-.you.has-files > .text { display: block; max-width: 100%; padding: 11px 16px; border: 1px solid var(--hair);
+.you.has-attachments > .text { max-width: 100%; margin-top: 2px; padding: 11px 16px; border: 1px solid var(--hair);
   border-radius: 18px; background: var(--side); white-space: pre-wrap; }
-.you.has-files.queued > .text { border-style: dashed; }
-.you .sent-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 100%; }
+.you.has-attachments.queued > .text { border-style: dashed; }
+.you .pics, .you .sent-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 100%; }
 .you .sent-file { display: inline-flex; align-items: center; gap: 9px; min-width: 0; max-width: 100%;
   padding: 9px 14px; border: 1px solid var(--hair); border-radius: 999px; background: var(--bg);
   font-size: 13px; font-weight: 500; white-space: nowrap; }
@@ -580,8 +580,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 @keyframes drop-turn { to { --drop-turn: 360deg; } }
 @keyframes drop-in { from { opacity: 0; } }
 #composer.shell #input { font-family: var(--mono); font-size: 13px; }
-#input { display: block; width: 100%; resize: none; max-height: 40vh; background: none; border: 0; padding: 4px 0 14px;
-         font-size: 14.5px; line-height: 1.55; }
+#input { display: block; width: 100%; resize: none; min-height: calc(1lh + 18px); max-height: 40dvh; background: none;
+         border: 0; padding: 4px 0 14px; font-size: 14.5px; line-height: 1.55; }
 #input-wrap { position: relative; min-width: 0; }
 #next-question { position: absolute; top: 4px; left: 0; width: 100%; display: flex; align-items: baseline; gap: 12px;
   padding: 0; font: inherit; font-size: var(--user-font-size, 14.5px); line-height: 1.55; color: var(--faint);
@@ -864,7 +864,6 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
   #menu { display: inline-flex; }
   #head, #log, #dock { padding-left: 14px; padding-right: 14px; }
   .desktop.mac #head { padding-left: 84px; }          /* clear of the window's buttons */
-  #hint span:last-child { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
@@ -1824,4 +1823,12 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
   dialog.settings :is([data-section="models"], [data-section="advanced"]) .unit input {
     width: 0; flex: 1; min-width: 0;
   }
+}
+
+/* Mobile browsers zoom into fields under 16px on focus, pushing menus out of view. */
+@media (max-width: 760px), (pointer: coarse) {
+  input, textarea, select, [contenteditable="true"] { font-size: 16px !important; }
+  #composer #input, #composer #next-question { font-size: max(16px, var(--user-font-size, 16px)) !important; }
+  #dock { padding-bottom: max(4px, calc(env(safe-area-inset-bottom) * .42)); }
+  #hint { display: none; }
 }

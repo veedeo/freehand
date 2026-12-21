@@ -370,6 +370,18 @@ first finishing what it was doing. A response that ends in a command is not cont
 then goes with the command's output, as before. `"mid_turn_steering": false` in `config.json` turns this off,
 `true` turns it on for a gateway that supports it; headless runs never use it.
 
+### Local images in an edited transcript
+
+An explicit image attachment in a user message can point to a local image, for example a `file:///tmp/shot.png`
+URL or a path relative to the session's working directory. Freehand reads only regular PNG, JPEG, GIF or WebP
+files under the working directory, the session's `images` folder or the system temporary directories. The limit
+is 20 MB or a smaller configured `image_max_bytes`. Plain text paths and tool arguments do not attach files.
+
+When Freehand takes up a local attachment, the image is copied to `image-blobs/` in that session. The transcript
+keeps a short content reference. Each request sends the saved image, even if the original file later changes or
+is deleted. Add the path again to show a newer screenshot. If a local file cannot be used, a text note replaces
+only that attachment. Keep `image-blobs/` with the transcript when moving a session; forks copy it automatically.
+
 ### Optional fixed-threshold context compaction
 
 By default, the model decides what to keep by editing its own transcript. To enable automatic rolling summaries,
