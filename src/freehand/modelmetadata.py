@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -170,3 +171,155 @@ def bundled() -> dict[str, dict[str, Any]]:
 
 def lookup(model: str) -> dict[str, Any]:
     return clean(bundled().get(model))
+
+
+AUDIO_TYPES = (None, "chat", "transcription")
+AUDIO_SERVICES = frozenset({
+    *(provider for _, provider in HOST_PROVIDERS),
+    "generativelanguage.googleapis.com", "aiplatform.googleapis.com",
+    "api.openai.com", "api.groq.com", "api.mistral.ai", "openrouter.ai",
+    "dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com",
+})
+_STREAM_TOKENS = frozenset({"realtime", "live", "streaming"})
+_AUDIO_SPEC_RE = re.compile(r"^(?:stt|chat):[da]*:[012]:[0-9-]{0,10}$")
+
+
+def audio_capability(model: str, info: Any) -> str | None:
+    """Compact audio->text capability descriptor ('<role>:<flags>:<cost_tier>:<release_date>'), or None."""
+    mod = info.get("modalities") if isinstance(info, dict) else None
+    if not isinstance(mod, dict):
+        return None
+    inp, out, kind = set(mod.get("input") or ()), set(mod.get("output") or ()), info.get("type")
+    if "audio" not in inp or "text" not in out or kind not in AUDIO_TYPES:
+        return None
+    if _STREAM_TOKENS & set(re.split(r"[-/_:.]", model.lower())):
+        return None
+    role = "stt" if (kind == "transcription" or inp == {"audio"}) else "chat"
+    flags = ("d" if info.get("status") == "deprecated" else "") + ("a" if "audio" in out else "")
+    cost_in = (info.get("cost") or {}).get("input") if isinstance(info.get("cost"), dict) else None
+    tier = (0 if role == "stt" else 2 if isinstance(cost_in, (int, float)) and (cost_in == 0 or cost_in > 5.0)
+            else 0 if isinstance(cost_in, (int, float)) and cost_in <= 1.0 else 1)
+    return f"{role}:{flags}:{tier}:{str(info.get('release_date') or '')[:10]}"
+
+
+def audio_rank(spec: str) -> tuple[int, bool, bool, int, tuple[int, ...]]:
+    role, flags, tier, rel = spec.split(":", 3)
+    return (0 if role == "stt" else 1, "d" in flags, "a" in flags, int(tier), tuple(-ord(c) for c in rel))
+
+
+def clean_audio(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    valid = lambda d: {k: v for k, v in d.items()
+                       if isinstance(k, str) and k and isinstance(v, str) and _AUDIO_SPEC_RE.match(v)}
+    models = valid(value.get("models") if isinstance(value.get("models"), dict) else {})
+    raw_svcs = value.get("services") if isinstance(value.get("services"), dict) else {}
+    services = {s: kept for s, e in raw_svcs.items()
+                if isinstance(s, str) and s and isinstance(e, dict) and (kept := valid(e))}
+    return {"models": models, "services": services} if (models or services) else {}
+
+
+def build_audio(catalog: dict[str, Any], *, all_services: bool = False) -> dict[str, Any]:
+    """{'models': {bare_slug: spec}, 'services': {service: {slug: spec}}} for HTTP audio->text models."""
+    known_vendors = {provider for _, provider in HOST_PROVIDERS}
+    services: dict[str, dict[str, str]] = {}
+    global_models: dict[str, str] = {}
+    for name, provider in sorted(catalog.items()):
+        ms = provider.get("models") if isinstance(provider, dict) else None
+        if not isinstance(ms, dict):
+            continue
+        api = provider.get("api")
+        host = (urllib.parse.urlparse(api).hostname or "").lower() if isinstance(api, str) else ""
+        if host in ("127.0.0.1", "localhost", "::1") or "$" in host:
+            host = ""
+        svc = host or str(name)
+        keep_svc = all_services or svc in AUDIO_SERVICES or str(name) in AUDIO_SERVICES
+        for model, info in ms.items():
+            if not isinstance(model, str) or not model or len(model) > 84 or not (cap := audio_capability(model, info)):
+                continue
+            if keep_svc:
+                cur = services.setdefault(svc, {}).get(model)
+                if cur is None or audio_rank(cap) < audio_rank(cur):
+                    services[svc][model] = cap
+            bare = model.rsplit("/", 1)[-1]
+            if bare and (cap.startswith("stt:") or "d" not in cap.split(":", 2)[1]):
+                gcur = global_models.get(bare)
+                if gcur is None or audio_rank(cap) < audio_rank(gcur):
+                    global_models[bare] = cap
+            if "/" in model and cap.startswith("stt:") and not info.get("open_weights"):
+                vendor, vbare = model.split("/", 1)
+                if vendor in known_vendors and vbare:
+                    services.setdefault(vendor, {}).setdefault(vbare, cap)
+    trimmed_svcs: dict[str, dict[str, str]] = {}
+    for svc, entries in sorted(services.items()):
+        ranked = sorted(entries.items(), key=lambda kv: (audio_rank(kv[1]), kv[0]))
+        kept = [(m, c) for m, c in ranked if c.startswith("stt:")]
+        chats = [(m, c) for m, c in ranked if c.startswith("chat:") and "d" not in c.split(":", 2)[1]]
+        kept.extend(chats)
+        if kept:
+            trimmed_svcs[svc] = dict(sorted(kept))
+    return clean_audio({"models": dict(sorted(global_models.items())), "services": trimmed_svcs})
+
+
+@lru_cache(maxsize=1)
+def bundled_audio() -> dict[str, Any]:
+    try:
+        data = json.loads(Path(__file__).with_name("model-metadata.json").read_text(encoding="utf-8"))
+        return clean_audio(data.get("audio") if isinstance(data, dict) else None)
+    except (OSError, ValueError):
+        return {}
+
+
+def _audio_candidates(model: str, *, allow_bare: bool) -> list[str]:
+    s = model.strip()[7:] if model.strip().startswith("models/") else model.strip()
+    plain = s.split("@", 1)[0]
+    hyph, dotted = re.sub(r"(?<=\d)\.(?=\d)", "-", plain), re.sub(r"(?<=\d)-(?=\d)", ".", plain)
+    items = [s, plain, hyph, dotted]
+    if allow_bare:
+        items.extend([plain.rsplit("/", 1)[-1], hyph.rsplit("/", 1)[-1], dotted.rsplit("/", 1)[-1]])
+    return [c for c in dict.fromkeys(items) if c]
+
+
+def _services_for_host(api_base: Any) -> list[str]:
+    host = (urllib.parse.urlparse(str(api_base or "")).hostname or "").lower()
+    return ([name for suffix, name in HOST_PROVIDERS if host == suffix or host.endswith("." + suffix)] + [host]
+            if host else [])
+
+
+def service_audio_models(tables: list[dict[str, Any]], api_base: Any) -> dict[str, str]:
+    services = _services_for_host(api_base)
+    for table in tables:
+        svc_map = table.get("services") if isinstance(table, dict) else None
+        if isinstance(svc_map, dict):
+            for svc in services:
+                if svc_map.get(svc):
+                    return dict(svc_map[svc])
+    return {}
+
+
+def audio_for(tables: list[dict[str, Any]], api_base: Any, model: str) -> str | None:
+    if not isinstance(model, str) or not model.strip():
+        return None
+    services = _services_for_host(api_base)
+    if services:
+        for table in tables:
+            svc_map = table.get("services") if isinstance(table, dict) else None
+            if not isinstance(svc_map, dict):
+                continue
+            matched = [svc_map[s] for s in services if s in svc_map]
+            if matched:
+                for found in matched:
+                    prefixed = any("/" in k for k in found)
+                    allow_bare = not (prefixed and "/" in model.strip() and not model.strip().startswith("models/"))
+                    for cand in _audio_candidates(model, allow_bare=allow_bare):
+                        if cand in found:
+                            return found[cand]
+                if any(any("/" in k for k in found) for found in matched):
+                    return None
+    for table in tables:
+        mod_map = table.get("models") if isinstance(table, dict) else None
+        if isinstance(mod_map, dict) and mod_map:
+            for cand in _audio_candidates(model, allow_bare=True):
+                if cand in mod_map:
+                    return mod_map[cand]
+    return None

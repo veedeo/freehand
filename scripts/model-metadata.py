@@ -36,7 +36,7 @@ def main() -> None:
     if not isinstance(catalog, dict) or not (models := modelmetadata.build(catalog)):
         raise SystemExit("No model metadata found; the bundled snapshot was not changed.")
     output = {"source": URL, "sha256": hashlib.sha256(raw).hexdigest(), "models": models,
-              "efforts": modelmetadata.build_efforts(catalog)}
+              "efforts": modelmetadata.build_efforts(catalog), "audio": modelmetadata.build_audio(catalog)}
     args.output.write_text(json.dumps(output, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"{args.output}: {len(models)} models, {args.output.stat().st_size:,} bytes")
 
